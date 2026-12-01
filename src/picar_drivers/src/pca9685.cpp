@@ -215,4 +215,22 @@ void PCA9685::setMotorThrottle(int pin_in1, int pin_in2, double throttle, bool s
     }
 }
 
+void PCA9685::setMotorBrake(int pin_in1, int pin_in2, double strength)
+{
+    strength = std::clamp(strength, 0.0, 1.0);
+
+    if (strength <= 0.01) {
+        setChannelFullOff(pin_in1);
+        setChannelFullOff(pin_in2);
+    } else if (strength >= 0.99) {
+        setChannelFullOn(pin_in1);
+        setChannelFullOn(pin_in2);
+    } else {
+        // Beide Eingaenge synchron HIGH (Kurzschlussbremse) / LOW (Freilauf), kein Vortrieb
+        uint16_t off = static_cast<uint16_t>(std::round(strength * 4095.0));
+        setPwm(pin_in1, 0, off);
+        setPwm(pin_in2, 0, off);
+    }
+}
+
 }  // namespace picar_drivers

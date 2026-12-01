@@ -25,6 +25,8 @@ public:
 
     // DC-Motor-Steuerung (Slow Decay H-Bruecke)
     void setMotorThrottle(int pin_in1, int pin_in2, double throttle, bool slow_decay = true);
+    // Aktive Kurzschlussbremse (beide H-Bruecken-Eingaenge synchron HIGH, strength 0..1)
+    void setMotorBrake(int pin_in1, int pin_in2, double strength = 1.0);
 
     // Chip aufwecken (falls im Sleep-Modus)
     void wakeUp();

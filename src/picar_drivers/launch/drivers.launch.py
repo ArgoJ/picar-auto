@@ -6,6 +6,7 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -28,6 +29,12 @@ def generate_launch_description():
         'launch_camera_tf',
         default_value='true',
         description='Startet statische Kamera-TF2-Transforms (deaktivieren, wenn URDF/robot_state_publisher aktiv ist)'
+    )
+
+    motor_subscribe_cmd_vel_arg = DeclareLaunchArgument(
+        'motor_subscribe_cmd_vel',
+        default_value='true',
+        description='Abonniert motor_node direkt /cmd_vel (false wenn picar_abs vorgeschaltet ist)'
     )
 
     config_file = LaunchConfiguration('config_file')
@@ -75,7 +82,10 @@ def generate_launch_description():
             executable='motor_node',
             name='motor_node',
             output='screen',
-            parameters=[config_file]
+            parameters=[
+                config_file,
+                {'subscribe_cmd_vel': ParameterValue(LaunchConfiguration('motor_subscribe_cmd_vel'), value_type=bool)},
+            ]
         ),
         Node(
             package='picar_drivers',
@@ -153,5 +163,10 @@ def generate_launch_description():
         ),
     ]
 
-    return LaunchDescription([config_arg, launch_camera_arg, launch_camera_tf_arg] + nodes)
+    return LaunchDescription([
+        config_arg,
+        launch_camera_arg,
+        launch_camera_tf_arg,
+        motor_subscribe_cmd_vel_arg,
+    ] + nodes)
 

@@ -47,6 +47,7 @@ motor_node:
         invert_motor2: false
         max_linear_speed: 1.0
         cmd_vel_timeout: 0.5
+        subscribe_cmd_vel: true
 
 servo_node:
     ros__parameters:
@@ -202,3 +203,6 @@ joy_teleop:
             interface_type: std_srvs/srv/Trigger
             service_name: /picar/led/toggle
             buttons: [2]               # BtnX (Taste 2; falls auf Controller Dreieck/Viereck vertauscht: 3)
+
+        # Hinweis: BtnB (Taste 1) ist direkt als ABS-Bremse in picar_abs (abs_node) belegt
+        # und wirkt auch ohne gedrueckte LB-Taste (ueberschreibt /cmd_vel -> picar/motor/cmd_vel & brake).

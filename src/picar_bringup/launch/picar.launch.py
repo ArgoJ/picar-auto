@@ -18,10 +18,12 @@ from launch_xml.launch_description_sources import XMLLaunchDescriptionSource
 def generate_launch_description():
     drivers_share = get_package_share_directory('picar_drivers')
     description_share = get_package_share_directory('picar_description')
+    abs_share = get_package_share_directory('picar_abs')
     arm_launch_share = get_package_share_directory('picar_arm_launch')
     foxglove_share = get_package_share_directory('foxglove_bridge')
 
     default_config = os.path.join(drivers_share, 'config', 'picar_params.yaml')
+    default_abs_config = os.path.join(abs_share, 'config', 'abs_params.yaml')
     try:
         default_safety_config = os.path.join(
             get_package_share_directory('picar_arm_safety'),
@@ -37,6 +39,12 @@ def generate_launch_description():
         'config_file',
         default_value=default_config,
         description='Pfad zur zentralen YAML-Konfiguration fuer picar_drivers und Teleop'
+    )
+
+    abs_config_arg = DeclareLaunchArgument(
+        'abs_config_file',
+        default_value=default_abs_config,
+        description='Pfad zur YAML-Konfiguration fuer picar_abs (abs_node)'
     )
 
     safety_config_arg = DeclareLaunchArgument(
@@ -93,6 +101,12 @@ def generate_launch_description():
         description='Startet robot_state_publisher mit dem PiCar-URDF-Modell'
     )
 
+    launch_abs_arg = DeclareLaunchArgument(
+        'launch_abs',
+        default_value='true',
+        description='Startet picar_abs (ABS-Bremse auf Joystick-Taste B / /picar/brake)'
+    )
+
     # 1. Alle PiCar Hardware-Treiber & Controller (inkl. motor_node, servo_node & camera_ros)
     drivers_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -103,6 +117,9 @@ def generate_launch_description():
             'launch_camera': LaunchConfiguration('launch_camera'),
             'launch_camera_tf': PythonExpression([
                 "'false' if '", LaunchConfiguration('launch_description'), "'.lower() == 'true' else 'true'"
+            ]),
+            'motor_subscribe_cmd_vel': PythonExpression([
+                "'false' if '", LaunchConfiguration('launch_abs'), "'.lower() == 'true' else 'true'"
             ]),
         }.items(),
         condition=IfCondition(LaunchConfiguration('launch_drivers')),
@@ -156,8 +173,20 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('launch_description')),
     )
 
+    # 6. IMU-gestuetztes ABS-Bremssystem (Taste B am Joystick + /picar/brake)
+    abs_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(abs_share, 'launch', 'abs.launch.py')
+        ),
+        launch_arguments={
+            'abs_config_file': LaunchConfiguration('abs_config_file'),
+        }.items(),
+        condition=IfCondition(LaunchConfiguration('launch_abs')),
+    )
+
     return LaunchDescription([
         config_arg,
+        abs_config_arg,
         safety_config_arg,
         log_level_arg,
         launch_drivers_arg,
@@ -167,9 +196,11 @@ def generate_launch_description():
         launch_foxglove_arg,
         foxglove_port_arg,
         launch_description_arg,
+        launch_abs_arg,
         drivers_launch,
         arm_launch,
         kalibration_node,
         foxglove_launch,
         description_launch,
+        abs_launch,
     ])

@@ -22,6 +22,7 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
     motor2_in2_       = get_parameter("motor2_in2").as_int();
     invert_motor1_    = get_parameter("invert_motor1").as_bool();
     invert_motor2_    = get_parameter("invert_motor2").as_bool();
+    subscribe_cmd_vel_ = get_parameter("subscribe_cmd_vel").as_bool();
 
     max_linear_speed_ = get_parameter("max_linear_speed").as_double();
     cmd_vel_timeout_  = get_parameter("cmd_vel_timeout").as_double();
@@ -32,15 +33,22 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
 
     initHardware();
 
-    // Fahrbefehle (Twist)
-    sub_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
-        "cmd_vel", 10,
-        std::bind(&MotorNode::cmdVelCallback, this, std::placeholders::_1)
-    );
+    // Fahrbefehle (Twist): cmd_vel optional deaktivierbar wenn picar_abs vorgeschaltet ist
+    if (subscribe_cmd_vel_) {
+        sub_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
+            "cmd_vel", 10,
+            std::bind(&MotorNode::cmdVelCallback, this, std::placeholders::_1)
+        );
+    }
 
     sub_picar_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
         "picar/motor/cmd_vel", 10,
         std::bind(&MotorNode::cmdVelCallback, this, std::placeholders::_1)
+    );
+
+    sub_brake_ = create_subscription<std_msgs::msg::Float32>(
+        "picar/motor/brake", 10,
+        std::bind(&MotorNode::brakeCallback, this, std::placeholders::_1)
     );
 
     sub_stop_ = create_subscription<std_msgs::msg::Bool>(
@@ -84,6 +92,7 @@ void MotorNode::declareParameters()
     declare_parameter<int>("motor2_in2", 13);
     declare_parameter<bool>("invert_motor1", false);
     declare_parameter<bool>("invert_motor2", false);
+    declare_parameter<bool>("subscribe_cmd_vel", true);
 
     declare_parameter<double>("max_linear_speed", 1.0);
     declare_parameter<double>("cmd_vel_timeout", 0.5);
@@ -114,8 +123,26 @@ void MotorNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
         return;
     }
 
+    braking_ = false;
     double throttle = std::clamp(msg->linear.x / max_linear_speed_, -1.0, 1.0);
     applyDrive(throttle);
+}
+
+void MotorNode::brakeCallback(const std_msgs::msg::Float32::SharedPtr msg)
+{
+    last_cmd_vel_time_ = now();
+
+    if (emergency_stopped_) {
+        return;
+    }
+
+    const double strength = std::clamp(static_cast<double>(msg->data), 0.0, 1.0);
+    if (strength <= 0.01) {
+        braking_ = false;
+        applyDrive(0.0);
+    } else {
+        applyBrake(strength);
+    }
 }
 
 void MotorNode::applyDrive(double throttle)
@@ -124,6 +151,7 @@ void MotorNode::applyDrive(double throttle)
         return;
     }
 
+    braking_ = false;
     current_throttle_ = throttle;
 
     double t1 = current_throttle_ * (invert_motor1_ ? -1.0 : 1.0);
@@ -139,8 +167,28 @@ void MotorNode::applyDrive(double throttle)
     }
 }
 
+void MotorNode::applyBrake(double strength)
+{
+    if (!pca_) {
+        return;
+    }
+
+    braking_ = true;
+    current_throttle_ = 0.0;
+
+    pca_->setMotorBrake(motor1_in1_, motor1_in2_, strength);
+    pca_->setMotorBrake(motor2_in1_, motor2_in2_, strength);
+
+    if (pub_status_) {
+        geometry_msgs::msg::Twist status_msg;
+        status_msg.linear.x = 0.0;
+        pub_status_->publish(status_msg);
+    }
+}
+
 void MotorNode::emergencyStop()
 {
+    braking_ = false;
     current_throttle_ = 0.0;
 
     if (pca_) {
@@ -176,7 +224,7 @@ void MotorNode::watchdogCallback()
     rclcpp::Time current_time = now();
     double elapsed = (current_time - last_cmd_vel_time_).seconds();
 
-    if (elapsed > cmd_vel_timeout_ && std::abs(current_throttle_) > 0.001) {
+    if (elapsed > cmd_vel_timeout_ && (std::abs(current_throttle_) > 0.001 || braking_)) {
         RCLCPP_WARN(get_logger(),
                     "cmd_vel Timeout (%.2fs ohne Nachricht). Sicherheits-Stopp der Motoren.", elapsed);
         applyDrive(0.0);
