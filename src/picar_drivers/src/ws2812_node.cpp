@@ -17,6 +17,8 @@ namespace picar_drivers {
 
 namespace {
 constexpr uint32_t kSpiSpeedHz = 6400000;  // 6.4 MHz (1.25 us pro WS2812-Bit)
+constexpr size_t kLeadZeroBytes = 24;      // 30 us LOW-Praeambel gegen SPI-Start-Glitches
+constexpr size_t kTrailZeroBytes = 80;     // 100 us LOW-Reset-Latch am Ende
 }  // namespace
 
 Ws2812Node::Ws2812Node(const rclcpp::NodeOptions &options)
@@ -27,7 +29,7 @@ Ws2812Node::Ws2812Node(const rclcpp::NodeOptions &options)
     brightness_ = std::clamp<int>(declare_parameter<int>("brightness", brightness_), 0, 255);
 
     grb_buf_.assign(static_cast<size_t>(led_count_) * 3, 0);
-    tx_buf_.assign(grb_buf_.size() * 8 + 64, 0);  // 64 Null-Bytes am Ende = >50 us Reset-Latch
+    tx_buf_.assign(kLeadZeroBytes + grb_buf_.size() * 8 + kTrailZeroBytes, 0);
     initSpi();
     clear();
 
@@ -84,16 +86,18 @@ void Ws2812Node::setPixel(int index, uint8_t r, uint8_t g, uint8_t b)
 
 void Ws2812Node::show()
 {
+    has_shown_ = true;
     if (spi_fd_ < 0) {
         return;
     }
 
-    // Jedes Bit als 1 SPI-Byte bei 6.4 MHz: 0 -> 0x80, 1 -> 0xF8
+    // Exaktes WS2812B/SK6812-Timing bei 6.4 MHz:
+    // 0 -> 0xC0 (312 ns HIGH / 938 ns LOW), 1 -> 0xF0 (625 ns HIGH / 625 ns LOW)
     for (size_t i = 0; i < grb_buf_.size(); ++i) {
         const uint8_t byte = grb_buf_[i];
-        const size_t out = i * 8;
+        const size_t out = kLeadZeroBytes + i * 8;
         for (int bit = 0; bit < 8; ++bit) {
-            tx_buf_[out + static_cast<size_t>(7 - bit)] = ((byte >> bit) & 1U) ? 0xF8 : 0x80;
+            tx_buf_[out + static_cast<size_t>(7 - bit)] = ((byte >> bit) & 1U) ? 0xF0 : 0xC0;
         }
     }
 
@@ -113,13 +117,11 @@ void Ws2812Node::clear()
 
 void Ws2812Node::onPixels(const std_msgs::msg::UInt8MultiArray::SharedPtr msg)
 {
+    const auto prev = grb_buf_;
     const auto &d = msg->data;
     if (d.empty()) {
-        clear();
-        return;
-    }
-
-    if (d.size() == 3) {
+        std::fill(grb_buf_.begin(), grb_buf_.end(), 0);
+    } else if (d.size() == 3) {
         for (int i = 0; i < led_count_; ++i) {
             setPixel(i, d[0], d[1], d[2]);
         }
@@ -130,6 +132,11 @@ void Ws2812Node::onPixels(const std_msgs::msg::UInt8MultiArray::SharedPtr msg)
             const size_t idx = static_cast<size_t>(i) * 3;
             setPixel(i, d[idx], d[idx + 1], d[idx + 2]);
         }
+    }
+
+    // Keine unnoetigen SPI-Transfers bei unveraenderten Pixeln (verhindert Glitches im Leerlauf/Off)
+    if (has_shown_ && grb_buf_ == prev) {
+        return;
     }
     show();
 }

@@ -218,11 +218,5 @@ joy_teleop:
             service_name: /picar/led/toggle
             buttons: [2]               # BtnX (Taste 2; falls auf Controller Dreieck/Viereck vertauscht: 3)
 
-        ws2812_next_mode:
-            type: service
-            interface_type: std_srvs/srv/Trigger
-            service_name: /picar/ws2812/next_mode
-            buttons: [9]               # Options / Start (Mittelknopf; linker Mittelknopf Share = 8)
-
-        # Hinweis: BtnB (Taste 1) ist direkt als ABS-Bremse in picar_abs (abs_node) belegt
-        # (joy_teleop -> /cmd_vel_raw -> abs_node -> /cmd_vel & /picar/motor/brake).
+        # Hinweis: BtnB (Taste 1) ist direkt in picar_abs (abs_node) belegt,
+        # Options/Start (Taste 9) direkt entprellt in picar_ws2812 (ws2812_mode_node).

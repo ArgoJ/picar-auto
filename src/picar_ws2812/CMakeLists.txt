@@ -10,6 +10,7 @@ endif()
 
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 
@@ -20,6 +21,7 @@ target_include_directories(ws2812_mode_node PUBLIC
 )
 target_link_libraries(ws2812_mode_node
     rclcpp::rclcpp
+    sensor_msgs::sensor_msgs
     std_msgs::std_msgs
     std_srvs::std_srvs
 )

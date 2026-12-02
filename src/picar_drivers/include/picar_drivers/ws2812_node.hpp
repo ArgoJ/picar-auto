@@ -34,6 +34,7 @@ private:
     int brightness_{120};
 
     int spi_fd_{-1};
+    bool has_shown_{false};
     std::vector<uint8_t> grb_buf_;
     std::vector<uint8_t> tx_buf_;
 

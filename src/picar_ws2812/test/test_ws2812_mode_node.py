@@ -8,6 +8,7 @@ import time
 import pytest
 import rclpy
 from rclpy.node import Node
+from sensor_msgs.msg import Joy
 from std_msgs.msg import Float32, String, UInt8MultiArray
 from std_srvs.srv import Trigger
 
@@ -98,6 +99,33 @@ def test_mode_cycle_and_abs_red_override(ros_context):
         b.data = 0.0
         pub_brake.publish(b)
         assert wait_for(client, lambda: bool(statuses) and statuses[-1] == "police")
+
+        # Empty / short Joy messages must NOT switch mode, and rapid bounce must debounce
+        pub_joy = client.create_publisher(Joy, "joy", 10)
+        assert wait_for(client, lambda: pub_joy.get_subscription_count() > 0)
+        pub_joy.publish(Joy())
+        short_joy = Joy()
+        short_joy.buttons = [0, 0, 0]
+        pub_joy.publish(short_joy)
+        time.sleep(0.1)
+        rclpy.spin_once(client, timeout_sec=0.02)
+        assert statuses[-1] == "police"
+
+        # Valid press on button 9 + immediate bounce -> switches exactly ONCE (police -> off)
+        press = Joy()
+        press.buttons = [0] * 13
+        press.buttons[9] = 1
+        release = Joy()
+        release.buttons = [0] * 13
+        pub_joy.publish(press)
+        time.sleep(0.03)
+        pub_joy.publish(release)
+        time.sleep(0.03)
+        pub_joy.publish(press)  # within 300ms debounce -> must be ignored
+        assert wait_for(client, lambda: bool(statuses) and statuses[-1] == "off")
+        time.sleep(0.1)
+        rclpy.spin_once(client, timeout_sec=0.02)
+        assert statuses[-1] == "off"
     finally:
         client.destroy_node()
         stop_node(proc)

@@ -9,12 +9,14 @@ namespace picar_ws2812 {
 namespace {
 constexpr double kBrakeTimeoutS = 0.30;
 constexpr double kBreathPeriodS = 2.4;
+constexpr double kBtnDebounceS  = 0.30;
 constexpr double kTwoPi = 6.283185307179586;
 }  // namespace
 
 Ws2812ModeNode::Ws2812ModeNode(const rclcpp::NodeOptions &options)
     : Node("ws2812_mode_node", options)
 {
+    mode_btn_ = declare_parameter<int>("mode_button", mode_btn_);
     const std::string def = declare_parameter<std::string>("default_mode", "off");
     if (def == "normal") {
         mode_ = Mode::Normal;
@@ -25,6 +27,10 @@ Ws2812ModeNode::Ws2812ModeNode(const rclcpp::NodeOptions &options)
     } else {
         mode_ = Mode::Off;
     }
+
+    sub_joy_ = create_subscription<sensor_msgs::msg::Joy>(
+        "joy", 10,
+        std::bind(&Ws2812ModeNode::onJoy, this, std::placeholders::_1));
 
     sub_brake_ = create_subscription<std_msgs::msg::Float32>(
         "picar/motor/brake", 10,
@@ -167,20 +173,40 @@ void Ws2812ModeNode::onModeCmd(const std_msgs::msg::String::SharedPtr msg)
     render(true);
 }
 
-void Ws2812ModeNode::onNextMode(
-    const std::shared_ptr<std_srvs::srv::Trigger::Request> req,
-    std::shared_ptr<std_srvs::srv::Trigger::Response> res)
+void Ws2812ModeNode::advanceMode()
 {
-    (void)req;
     mode_ = static_cast<Mode>((static_cast<int>(mode_) + 1) % 4);
     t_start_ = now();
     police_tick_ = 0;
     dirty_ = true;
     render(true);
+    RCLCPP_INFO(get_logger(), "WS2812 Modus: %s", modeName(mode_));
+}
 
+void Ws2812ModeNode::onJoy(const sensor_msgs::msg::Joy::SharedPtr msg)
+{
+    if (mode_btn_ < 0 || static_cast<size_t>(mode_btn_) >= msg->buttons.size()) {
+        return;  // Leere/kurze /joy-Frames komplett ignorieren
+    }
+    const bool pressed = (msg->buttons[static_cast<size_t>(mode_btn_)] != 0);
+    const auto t = now();
+    const bool cooled_down = (t_last_btn_.nanoseconds() == 0) ||
+                             ((t - t_last_btn_).seconds() >= kBtnDebounceS);
+    if (pressed && !last_btn_ && cooled_down) {
+        t_last_btn_ = t;
+        advanceMode();
+    }
+    last_btn_ = pressed;
+}
+
+void Ws2812ModeNode::onNextMode(
+    const std::shared_ptr<std_srvs::srv::Trigger::Request> req,
+    std::shared_ptr<std_srvs::srv::Trigger::Response> res)
+{
+    (void)req;
+    advanceMode();
     res->success = true;
     res->message = std::string("WS2812 Modus: ") + modeName(mode_);
-    RCLCPP_INFO(get_logger(), "%s", res->message.c_str());
 }
 
 }  // namespace picar_ws2812

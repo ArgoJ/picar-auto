@@ -1,3 +1,4 @@
 ws2812_mode_node:
     ros__parameters:
         default_mode: "off"   # off | normal | breathing | police
+        mode_button: 9        # Options / Start (Mittelknopf; Share = 8)
