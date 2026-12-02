@@ -19,11 +19,13 @@ def generate_launch_description():
     drivers_share = get_package_share_directory('picar_drivers')
     description_share = get_package_share_directory('picar_description')
     abs_share = get_package_share_directory('picar_abs')
+    ws2812_share = get_package_share_directory('picar_ws2812')
     arm_launch_share = get_package_share_directory('picar_arm_launch')
     foxglove_share = get_package_share_directory('foxglove_bridge')
 
     default_config = os.path.join(drivers_share, 'config', 'picar_params.yaml')
     default_abs_config = os.path.join(abs_share, 'config', 'abs_params.yaml')
+    default_ws2812_config = os.path.join(ws2812_share, 'config', 'ws2812_params.yaml')
     try:
         default_safety_config = os.path.join(
             get_package_share_directory('picar_arm_safety'),
@@ -45,6 +47,12 @@ def generate_launch_description():
         'abs_config_file',
         default_value=default_abs_config,
         description='Pfad zur YAML-Konfiguration fuer picar_abs (abs_node)'
+    )
+
+    ws2812_config_arg = DeclareLaunchArgument(
+        'ws2812_config_file',
+        default_value=default_ws2812_config,
+        description='Pfad zur YAML-Konfiguration fuer picar_ws2812 (ws2812_mode_node)'
     )
 
     safety_config_arg = DeclareLaunchArgument(
@@ -105,6 +113,12 @@ def generate_launch_description():
         'launch_abs',
         default_value='true',
         description='Startet picar_abs (ABS-Bremse auf Joystick-Taste B / /picar/brake)'
+    )
+
+    launch_ws2812_arg = DeclareLaunchArgument(
+        'launch_ws2812',
+        default_value='true',
+        description='Startet picar_ws2812 (Lichtmodi Normal/Atmen/Polizei + ABS-Bremslicht)'
     )
 
     # 1. Alle PiCar Hardware-Treiber & Controller (inkl. motor_node, servo_node & camera_ros)
@@ -184,9 +198,21 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('launch_abs')),
     )
 
+    # 7. WS2812 Lichtmodi (Normal, Atmen, Polizei) + ABS-Rotlicht
+    ws2812_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(ws2812_share, 'launch', 'ws2812.launch.py')
+        ),
+        launch_arguments={
+            'ws2812_config_file': LaunchConfiguration('ws2812_config_file'),
+        }.items(),
+        condition=IfCondition(LaunchConfiguration('launch_ws2812')),
+    )
+
     return LaunchDescription([
         config_arg,
         abs_config_arg,
+        ws2812_config_arg,
         safety_config_arg,
         log_level_arg,
         launch_drivers_arg,
@@ -197,10 +223,12 @@ def generate_launch_description():
         foxglove_port_arg,
         launch_description_arg,
         launch_abs_arg,
+        launch_ws2812_arg,
         drivers_launch,
         arm_launch,
         kalibration_node,
         foxglove_launch,
         description_launch,
         abs_launch,
+        ws2812_launch,
     ])

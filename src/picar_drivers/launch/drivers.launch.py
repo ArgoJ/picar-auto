@@ -61,6 +61,13 @@ def generate_launch_description():
         ),
         Node(
             package='picar_drivers',
+            executable='ws2812_node',
+            name='ws2812_node',
+            output='screen',
+            parameters=[config_file]
+        ),
+        Node(
+            package='picar_drivers',
             executable='buzzer_node',
             name='buzzer_node',
             output='screen',

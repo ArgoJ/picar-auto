@@ -15,6 +15,7 @@
     <exec_depend>launch_ros</exec_depend>
     <exec_depend>launch_xml</exec_depend>
     <exec_depend>picar_abs</exec_depend>
+    <exec_depend>picar_ws2812</exec_depend>
     <exec_depend>picar_description</exec_depend>
     <exec_depend>picar_drivers</exec_depend>
     <exec_depend>picar_arm_launch</exec_depend>

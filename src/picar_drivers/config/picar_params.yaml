@@ -8,6 +8,12 @@ led_node:
         pin_led2: 25
         pin_led3: 11
 
+ws2812_node:
+    ros__parameters:
+        spi_device: "/dev/spidev0.0"
+        led_count: 14
+        brightness: 120
+
 buzzer_node:
     ros__parameters:
         gpio_chip: 0
@@ -202,6 +208,12 @@ joy_teleop:
             interface_type: std_srvs/srv/Trigger
             service_name: /picar/led/toggle
             buttons: [2]               # BtnX (Taste 2; falls auf Controller Dreieck/Viereck vertauscht: 3)
+
+        ws2812_next_mode:
+            type: service
+            interface_type: std_srvs/srv/Trigger
+            service_name: /picar/ws2812/next_mode
+            buttons: [9]               # Options / Start (Mittelknopf; linker Mittelknopf Share = 8)
 
         # Hinweis: BtnB (Taste 1) ist direkt als ABS-Bremse in picar_abs (abs_node) belegt
         # (joy_teleop -> /cmd_vel_raw -> abs_node -> /cmd_vel & /picar/motor/brake).

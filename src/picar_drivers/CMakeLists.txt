@@ -128,6 +128,16 @@ target_link_libraries(battery_node
     i2c
 )
 
+# 9. WS2812 RGB-LED Hardware-Treiber (SPI0 MOSI)
+add_executable(ws2812_node src/ws2812_node.cpp)
+target_include_directories(ws2812_node PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+target_link_libraries(ws2812_node
+    ${COMMON_DEPENDENCIES}
+)
+
 install(TARGETS
     led_node
     buzzer_node
@@ -137,6 +147,7 @@ install(TARGETS
     servo_node
     mpu6050_node
     battery_node
+    ws2812_node
     DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -154,6 +165,7 @@ if(BUILD_TESTING)
     ament_add_pytest_test(test_motor_node test/test_motor_node.py)
     ament_add_pytest_test(test_servo_node test/test_servo_node.py)
     ament_add_pytest_test(test_battery_node test/test_battery_node.py)
+    ament_add_pytest_test(test_ws2812_node test/test_ws2812_node.py)
 endif()
 
 ament_package()
