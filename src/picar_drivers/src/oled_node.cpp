@@ -22,7 +22,7 @@ constexpr std::array<std::pair<int, int>, 10> kGazeTargets = {{
     {-12, 9},   // Down-Left
     {12, 9}     // Down-Right
 }};
-constexpr std::array<double, 7> kBlinkProfile = {0.45, 0.12, 0.06, 0.16, 0.50, 0.85, 1.0};
+ constexpr std::array<double, 7> kBlinkProfile = {0.45, 0.12, 0.06, 0.16, 0.50, 0.85, 1.0};
 
 double stepSaccade(double cur, int target)
 {

@@ -6,7 +6,6 @@ from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description():
@@ -31,13 +30,17 @@ def generate_launch_description():
         description='Startet statische Kamera-TF2-Transforms (deaktivieren, wenn URDF/robot_state_publisher aktiv ist)'
     )
 
-    motor_subscribe_cmd_vel_arg = DeclareLaunchArgument(
-        'motor_subscribe_cmd_vel',
-        default_value='true',
-        description='Abonniert motor_node direkt /cmd_vel (false wenn picar_abs vorgeschaltet ist)'
+    teleop_cmd_vel_topic_arg = DeclareLaunchArgument(
+        'teleop_cmd_vel_topic',
+        default_value='/cmd_vel',
+        description='Ziel-Topic fuer joy_teleop (z.B. /cmd_vel_raw wenn picar_abs vorgeschaltet ist)'
     )
 
     config_file = LaunchConfiguration('config_file')
+    teleop_cmd_vel_topic = LaunchConfiguration('teleop_cmd_vel_topic')
+    servo_aux_cmd_vel = PythonExpression([
+        "'picar/motor/cmd_vel' if '", teleop_cmd_vel_topic, "' == '/cmd_vel' else '", teleop_cmd_vel_topic, "'"
+    ])
     camera_tf_condition = IfCondition(PythonExpression([
         "'", LaunchConfiguration('launch_camera'), "'.lower() == 'true' and '",
         LaunchConfiguration('launch_camera_tf'), "'.lower() == 'true'"
@@ -82,17 +85,15 @@ def generate_launch_description():
             executable='motor_node',
             name='motor_node',
             output='screen',
-            parameters=[
-                config_file,
-                {'subscribe_cmd_vel': ParameterValue(LaunchConfiguration('motor_subscribe_cmd_vel'), value_type=bool)},
-            ]
+            parameters=[config_file]
         ),
         Node(
             package='picar_drivers',
             executable='servo_node',
             name='servo_node',
             output='screen',
-            parameters=[config_file]
+            parameters=[config_file],
+            remappings=[('picar/motor/cmd_vel', servo_aux_cmd_vel)]
         ),
         Node(
             package='picar_drivers',
@@ -159,7 +160,8 @@ def generate_launch_description():
             executable='joy_teleop',
             name='joy_teleop',
             output='screen',
-            parameters=[config_file]
+            parameters=[config_file],
+            remappings=[('/cmd_vel', teleop_cmd_vel_topic)]
         ),
     ]
 
@@ -167,6 +169,6 @@ def generate_launch_description():
         config_arg,
         launch_camera_arg,
         launch_camera_tf_arg,
-        motor_subscribe_cmd_vel_arg,
+        teleop_cmd_vel_topic_arg,
     ] + nodes)
 

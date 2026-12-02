@@ -55,7 +55,7 @@ bool PCA9685::init(double frequency)
     int mode1 = readRegister(REG_MODE1);
     int mode2 = readRegister(REG_MODE2);
     int cur_prescale = readRegister(REG_PRE_SCALE);
-    if (mode1 >= 0 && (mode1 & 0x10) == 0 && mode2 == 0x04 && cur_prescale == prescale) {
+    if (mode1 >= 0 && (mode1 & 0x30) == 0x20 && mode2 == 0x04 && cur_prescale == prescale) {
         return true;
     }
 
@@ -86,7 +86,7 @@ void PCA9685::wakeUp()
         return;
     }
     int m1 = readRegister(REG_MODE1);
-    if (m1 < 0 || (m1 & 0x10)) {
+    if (m1 < 0 || (m1 & 0x10) || !(m1 & 0x20)) {
         writeRegister(REG_MODE1, 0x00);
         usleep(5000);
         writeRegister(REG_MODE1, 0xA1);
@@ -109,6 +109,14 @@ bool PCA9685::writeRegister(uint8_t reg, uint8_t val)
     return i2c_smbus_write_byte_data(file_, reg, val) >= 0;
 }
 
+bool PCA9685::writeBlock(uint8_t reg, const uint8_t *data, uint8_t len)
+{
+    if (file_ < 0 || data == nullptr || len == 0) {
+        return false;
+    }
+    return i2c_smbus_write_i2c_block_data(file_, reg, len, data) >= 0;
+}
+
 void PCA9685::setPwm(int channel, uint16_t on, uint16_t off)
 {
     if (channel < 0 || channel > 15 || file_ < 0) {
@@ -117,11 +125,14 @@ void PCA9685::setPwm(int channel, uint16_t on, uint16_t off)
 
     wakeUp();
 
-    uint8_t reg = REG_LED0_ON_L + 4 * channel;
-    writeRegister(reg,     static_cast<uint8_t>(on & 0xFF));
-    writeRegister(reg + 1, static_cast<uint8_t>((on >> 8) & 0x0F));
-    writeRegister(reg + 2, static_cast<uint8_t>(off & 0xFF));
-    writeRegister(reg + 3, static_cast<uint8_t>((off >> 8) & 0x0F));
+    const uint8_t reg = REG_LED0_ON_L + 4 * channel;
+    const uint8_t buf[4] = {
+        static_cast<uint8_t>(on & 0xFF),
+        static_cast<uint8_t>((on >> 8) & 0x0F),
+        static_cast<uint8_t>(off & 0xFF),
+        static_cast<uint8_t>((off >> 8) & 0x0F),
+    };
+    writeBlock(reg, buf, 4);
 }
 
 void PCA9685::setChannelFullOn(int channel)
@@ -130,11 +141,9 @@ void PCA9685::setChannelFullOn(int channel)
         return;
     }
     // Bit 4 in ON_H (0x10) bedeutet dauerhaft HIGH
-    uint8_t reg = REG_LED0_ON_L + 4 * channel;
-    writeRegister(reg,     0x00);
-    writeRegister(reg + 1, 0x10);
-    writeRegister(reg + 2, 0x00);
-    writeRegister(reg + 3, 0x00);
+    const uint8_t reg = REG_LED0_ON_L + 4 * channel;
+    const uint8_t buf[4] = {0x00, 0x10, 0x00, 0x00};
+    writeBlock(reg, buf, 4);
 }
 
 void PCA9685::setChannelFullOff(int channel)
@@ -143,11 +152,9 @@ void PCA9685::setChannelFullOff(int channel)
         return;
     }
     // Bit 4 in OFF_H (0x10) bedeutet dauerhaft LOW
-    uint8_t reg = REG_LED0_ON_L + 4 * channel;
-    writeRegister(reg,     0x00);
-    writeRegister(reg + 1, 0x00);
-    writeRegister(reg + 2, 0x00);
-    writeRegister(reg + 3, 0x10);
+    const uint8_t reg = REG_LED0_ON_L + 4 * channel;
+    const uint8_t buf[4] = {0x00, 0x00, 0x00, 0x10};
+    writeBlock(reg, buf, 4);
 }
 
 void PCA9685::setChannelDuty(int channel, double duty)
@@ -217,19 +224,34 @@ void PCA9685::setMotorThrottle(int pin_in1, int pin_in2, double throttle, bool s
 
 void PCA9685::setMotorBrake(int pin_in1, int pin_in2, double strength)
 {
+    if (pin_in1 < 0 || pin_in1 > 15 || pin_in2 < 0 || pin_in2 > 15 || file_ < 0) {
+        return;
+    }
+
+    wakeUp();
     strength = std::clamp(strength, 0.0, 1.0);
 
+    uint8_t ch[4];
     if (strength <= 0.01) {
-        setChannelFullOff(pin_in1);
-        setChannelFullOff(pin_in2);
+        ch[0] = 0x00; ch[1] = 0x00; ch[2] = 0x00; ch[3] = 0x10;  // FULL OFF (Freilauf)
     } else if (strength >= 0.99) {
-        setChannelFullOn(pin_in1);
-        setChannelFullOn(pin_in2);
+        ch[0] = 0x00; ch[1] = 0x10; ch[2] = 0x00; ch[3] = 0x00;  // FULL ON (100% Kurzschlussbremse)
     } else {
-        // Beide Eingaenge synchron HIGH (Kurzschlussbremse) / LOW (Freilauf), kein Vortrieb
-        uint16_t off = static_cast<uint16_t>(std::round(strength * 4095.0));
-        setPwm(pin_in1, 0, off);
-        setPwm(pin_in2, 0, off);
+        const uint16_t off = static_cast<uint16_t>(std::round(strength * 4095.0));
+        ch[0] = 0x00;
+        ch[1] = 0x00;
+        ch[2] = static_cast<uint8_t>(off & 0xFF);
+        ch[3] = static_cast<uint8_t>((off >> 8) & 0x0F);
+    }
+
+    // Benachbarte H-Bruecken-Kanaele (14/15, 12/13) atomar in einem 8-Byte-I2C-Block schreiben
+    if (std::abs(pin_in1 - pin_in2) == 1) {
+        const uint8_t reg = REG_LED0_ON_L + 4 * std::min(pin_in1, pin_in2);
+        const uint8_t pair[8] = {ch[0], ch[1], ch[2], ch[3], ch[0], ch[1], ch[2], ch[3]};
+        writeBlock(reg, pair, 8);
+    } else {
+        writeBlock(REG_LED0_ON_L + 4 * pin_in1, ch, 4);
+        writeBlock(REG_LED0_ON_L + 4 * pin_in2, ch, 4);
     }
 }
 

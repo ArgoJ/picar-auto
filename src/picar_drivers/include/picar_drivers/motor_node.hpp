@@ -54,16 +54,17 @@ private:
     int motor2_in2_{13};
     bool invert_motor1_{false};
     bool invert_motor2_{false};
-    bool subscribe_cmd_vel_{true};
 
     // Regelung & Watchdog
     double max_linear_speed_{1.0};
     double cmd_vel_timeout_{0.5};
     rclcpp::Time last_cmd_vel_time_{0, 0, RCL_ROS_TIME};
+    rclcpp::Time last_brake_time_{0, 0, RCL_ROS_TIME};
     bool emergency_stopped_{false};
     bool braking_{false};
 
     double current_throttle_{0.0};
+    double current_brake_{0.0};
 };
 
 }  // namespace picar_drivers

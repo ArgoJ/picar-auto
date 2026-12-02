@@ -3,118 +3,71 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <geometry_msgs/msg/vector3_stamped.hpp>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 namespace picar_abs {
 
 namespace {
-constexpr double kRateHz         = 50.0;
-constexpr double kSpeedTauS      = 0.25;
-constexpr double kLpfAlpha       = 0.35;
-constexpr double kCmdTimeoutS    = 0.40;
-constexpr double kImuTimeoutS    = 0.30;
-constexpr double kRevMinSpeed    = 0.15;
-constexpr double kRevMin         = 0.20;
-constexpr double kRevMax         = 0.65;
-constexpr double kMinPulseS      = 0.05;
-constexpr double kMaxPulseS      = 0.10;
-constexpr double kReleaseS       = 0.04;
-constexpr double kStopSpeed      = 0.06;
-constexpr double kMaxBrakeTimeS  = 1.20;
-
-const char *toStr(State s)
-{
-    switch (s) {
-        case State::INACTIVE: return "INACTIVE";
-        case State::BRAKE:    return "BRAKE";
-        case State::RELEASE:  return "RELEASE";
-        case State::HOLD:     return "HOLD";
-    }
-    return "INACTIVE";
-}
+constexpr double kRefRadiusM      = 0.040; // Referenz-Radradius [m] (picar.urdf)
+constexpr double kWheelbaseM      = 0.140; // Radstand [m] (picar.urdf)
+constexpr double kMaxWheelOmega   = 25.0;  // Max. Raddrehzahl [rad/s] (~1.0 m/s bei R=0.04m)
+constexpr double kTargetDecelMps2 = 3.5;   // Zielverzoegerung [m/s^2]
+constexpr double kStopSpeedMps    = 0.05;  // Stillstandsgrenze [m/s]
+constexpr double kSpeedTauS       = 0.25;  // Motor-Anlaufzeitkonstante [s]
+constexpr double kReleaseS        = 0.03;  // Kurzes Loesen bei echtem Schlupf/Ausbrechen [s]
+constexpr double kBrakeHoldS      = 0.08;  // Entprellung gegen kurze Bluetooth-Aussetzer [s]
+constexpr double kDropRatio       = 0.45;  // Starker ploetzlicher Einbruch < 45% Peak -> Blockieren
+constexpr double kCoastSentinel   = 0.02;  // ABS-Freilauf: H-Bruecke Coast, blockt aber /cmd_vel
 }  // namespace
 
 AbsNode::AbsNode(const rclcpp::NodeOptions &options) : Node("abs_node", options)
 {
-    brake_btn_  = declare_parameter<int>("brake_button", brake_btn_);
-    max_speed_  = std::max(0.1, declare_parameter<double>("max_speed", max_speed_));
-    rev_init_   = std::clamp(declare_parameter<double>("reverse_throttle", rev_init_), kRevMin, kRevMax);
-    yaw_limit_  = std::max(0.1, declare_parameter<double>("yaw_limit", yaw_limit_));
-    drop_ratio_ = std::clamp(declare_parameter<double>("decel_drop_ratio", drop_ratio_), 0.2, 0.95);
-    base_frame_ = declare_parameter<std::string>("base_frame", base_frame_);
+    brake_btn_    = declare_parameter<int>("brake_button", brake_btn_);
+    wheel_radius_ = std::max(0.01, declare_parameter<double>("wheel_radius", wheel_radius_));
+    max_speed_    = std::max(0.1, declare_parameter<double>("max_speed", max_speed_));
+    yaw_limit_    = std::max(0.1, declare_parameter<double>("yaw_limit", yaw_limit_));
 
-    tf_buf_ = std::make_unique<tf2_ros::Buffer>(get_clock());
-    tf_sub_ = std::make_shared<tf2_ros::TransformListener>(*tf_buf_);
-
-    sub_cmd_   = create_subscription<geometry_msgs::msg::Twist>(
-        "cmd_vel", 10, [this](geometry_msgs::msg::Twist::SharedPtr m) { onCmdVel(m); });
-    sub_joy_   = create_subscription<sensor_msgs::msg::Joy>(
-        "joy", 10, [this](sensor_msgs::msg::Joy::SharedPtr m) { onJoy(m); });
+    sub_cmd_ = create_subscription<geometry_msgs::msg::Twist>(
+        "cmd_vel_raw", 10, [this](geometry_msgs::msg::Twist::SharedPtr m) {
+            t_cmd_ = now();
+            if (braking() || active_) {
+                last_cmd_.linear.x = 0.0;
+                last_cmd_.angular.z = m->angular.z;  // Lenkwinkel fuer Gierraten-Check behalten
+                return;
+            }
+            last_cmd_ = *m;
+            pub_cmd_->publish(*m);
+        });
+    sub_joy_ = create_subscription<sensor_msgs::msg::Joy>(
+        "joy", 10, [this](sensor_msgs::msg::Joy::SharedPtr m) {
+            if (brake_btn_ < 0 || static_cast<size_t>(brake_btn_) >= m->buttons.size()) return;
+            const bool prev = braking();
+            joy_brake_ = (m->buttons[static_cast<size_t>(brake_btn_)] != 0);
+            if (joy_brake_) t_brake_on_ = now();
+            if (!prev && braking()) step();
+        });
     sub_brake_ = create_subscription<std_msgs::msg::Bool>(
-        "picar/brake", 10, [this](std_msgs::msg::Bool::SharedPtr m) { onBrakeTopic(m); });
-    sub_imu_   = create_subscription<sensor_msgs::msg::Imu>(
-        "picar/imu/data", 20, [this](sensor_msgs::msg::Imu::SharedPtr m) { onImu(m); });
+        "picar/brake", 10, [this](std_msgs::msg::Bool::SharedPtr m) {
+            const bool prev = braking();
+            topic_brake_ = m->data;
+            if (topic_brake_) t_brake_on_ = now();
+            if (!prev && braking()) step();
+        });
+    sub_imu_ = create_subscription<sensor_msgs::msg::Imu>(
+        "picar/imu/data", 20, [this](sensor_msgs::msg::Imu::SharedPtr m) {
+            // picar.urdf imu_joint (yaw=+pi/2): Vorwaertsbeschleunigung = -linear_acceleration.y
+            const double ax = (m->header.frame_id == "base_link") ? m->linear_acceleration.x : -m->linear_acceleration.y;
+            ax_ = 0.35 * ax + 0.65 * ax_;
+            wz_ = 0.35 * m->angular_velocity.z + 0.65 * wz_;
+            t_imu_ = now();
+        });
 
-    pub_cmd_   = create_publisher<geometry_msgs::msg::Twist>("picar/motor/cmd_vel", 10);
+    pub_cmd_   = create_publisher<geometry_msgs::msg::Twist>("cmd_vel", 10);
     pub_brake_ = create_publisher<std_msgs::msg::Float32>("picar/motor/brake", 10);
     pub_state_ = create_publisher<std_msgs::msg::String>("picar/abs/state", 10);
 
     t_step_ = now();
-    timer_  = create_wall_timer(
-        std::chrono::milliseconds(static_cast<int>(1000.0 / kRateHz)),
-        [this]() { step(); }
-    );
-    RCLCPP_INFO(get_logger(), "AbsNode aktiv (Taste=%d, max_speed=%.2f)", brake_btn_, max_speed_);
-}
-
-void AbsNode::onCmdVel(const geometry_msgs::msg::Twist::SharedPtr msg)
-{
-    last_cmd_ = *msg;
-    t_cmd_    = now();
-    has_cmd_  = true;
-    if (!braking() && state_ == State::INACTIVE) pub_cmd_->publish(*msg);
-}
-
-void AbsNode::onJoy(const sensor_msgs::msg::Joy::SharedPtr msg)
-{
-    if (brake_btn_ < 0 || static_cast<size_t>(brake_btn_) >= msg->buttons.size()) return;
-    const bool prev = braking();
-    joy_brake_ = (msg->buttons[static_cast<size_t>(brake_btn_)] != 0);
-    if (!prev && braking()) step();
-}
-
-void AbsNode::onBrakeTopic(const std_msgs::msg::Bool::SharedPtr msg)
-{
-    const bool prev = braking();
-    topic_brake_ = msg->data;
-    if (!prev && braking()) step();
-}
-
-void AbsNode::onImu(const sensor_msgs::msg::Imu::SharedPtr msg)
-{
-    double ax = -msg->linear_acceleration.y;  // Standard picar.urdf: imu_joint yaw=+pi/2
-    double wz = msg->angular_velocity.z;
-
-    const auto &src = msg->header.frame_id;
-    std::string err;
-    if (!src.empty() && src != base_frame_ && tf_buf_->canTransform(base_frame_, src, tf2::TimePointZero, &err)) {
-        const auto tf = tf_buf_->lookupTransform(base_frame_, src, tf2::TimePointZero);
-        geometry_msgs::msg::Vector3Stamped a_in, a_out, g_in, g_out;
-        a_in.vector = msg->linear_acceleration;
-        g_in.vector = msg->angular_velocity;
-        tf2::doTransform(a_in, a_out, tf);
-        tf2::doTransform(g_in, g_out, tf);
-        ax = a_out.vector.x;
-        wz = g_out.vector.z;
-    } else if (src == base_frame_) {
-        ax = msg->linear_acceleration.x;
-    }
-
-    ax_ = has_imu_ ? (kLpfAlpha * ax + (1.0 - kLpfAlpha) * ax_) : ax;
-    wz_ = has_imu_ ? (kLpfAlpha * wz + (1.0 - kLpfAlpha) * wz_) : wz;
-    has_imu_ = true;
-    t_imu_   = now();
+    timer_  = create_wall_timer(std::chrono::milliseconds(20), [this]() { step(); });
+    RCLCPP_INFO(get_logger(), "AbsNode aktiv (Taste=%d, R=%.3fm)", brake_btn_, wheel_radius_);
 }
 
 void AbsNode::step()
@@ -123,85 +76,87 @@ void AbsNode::step()
     const double dt = std::clamp((t - t_step_).seconds(), 0.001, 0.2);
     t_step_ = t;
 
-    const bool cmd_ok = has_cmd_ && (t - t_cmd_).seconds() <= kCmdTimeoutS;
-    const bool imu_ok = has_imu_ && (t - t_imu_).seconds() <= kImuTimeoutS;
-    const double steer = cmd_ok ? last_cmd_.angular.z : 0.0;
+    const bool cmd_ok = t_cmd_.nanoseconds() > 0 && (t - t_cmd_).seconds() <= 0.4;
+    const bool imu_ok = t_imu_.nanoseconds() > 0 && (t - t_imu_).seconds() <= 0.3;
+    const double radius_scale = wheel_radius_ / kRefRadiusM;  // Hebelarm-Skalierung (tau = F * R)
+    const char *state_str = "INACTIVE";
 
-    if (!braking()) {
-        if (state_ != State::INACTIVE) {
-            state_ = State::INACTIVE;
+    if (braking()) t_brake_on_ = t;
+    const bool hold_brake = active_ && t_brake_on_.nanoseconds() > 0 &&
+                            (t - t_brake_on_).seconds() < kBrakeHoldS;
+    const bool want_brake = braking() || hold_brake;
+
+    if (!want_brake) {
+        if (active_) {
+            active_ = releasing_ = false;
+            brake_ = peak_alpha_ = 0.0;
+            last_cmd_.linear.x = 0.0;  // Nie altes /cmd_vel nach dem Bremsen erneut feuern
             sendBrake(0.0);
-            cmd_ok ? pub_cmd_->publish(last_cmd_) : sendCmd(0.0, steer);
         }
-        const double v_target = cmd_ok ? std::clamp(last_cmd_.linear.x, -max_speed_, max_speed_) : 0.0;
-        v_est_ += (dt / kSpeedTauS) * (v_target - v_est_);
+        const double u = cmd_ok ? std::clamp(last_cmd_.linear.x / max_speed_, -1.0, 1.0) : 0.0;
+        wheel_omega_ += (dt / kSpeedTauS) * (u * kMaxWheelOmega - wheel_omega_);
     } else {
-        if (state_ == State::INACTIVE) {
-            t_brake_ = t_phase_ = t;
-            peak_decel_ = 0.0;
-            rev_ = rev_init_;
-            yaw_slip_release_ = false;
-            dir_ = (std::abs(v_est_) > kStopSpeed) ? (v_est_ > 0.0 ? 1 : -1) : 0;
-            state_ = (dir_ == 0) ? State::HOLD : State::BRAKE;
+        if (!active_) {
+            active_ = true;
+            releasing_ = false;
+            peak_alpha_ = 0.0;
+            last_cmd_.linear.x = 0.0;
+            const double v_est = wheel_omega_ * wheel_radius_;
+            dir_ = (std::abs(v_est) > kStopSpeedMps) ? (v_est > 0.0 ? 1 : -1) : 0;
+            // Sofort volle Kurzschlussbremse (bei R=0.04m: 1.0), kleineres Rad sanfter gegen Blockieren
+            brake_ = (dir_ == 0) ? 1.0 : std::clamp(1.0 * radius_scale, 0.55, 1.0);
         }
 
-        if (state_ == State::HOLD) {
-            v_est_ = 0.0;
-            sendBrake(1.0);
+        // Rad-Winkelverzoegerung alpha = a_brems / R [rad/s^2] und Geschwindigkeit v = |omega| * R
+        const double decel = imu_ok ? std::max(0.0, -dir_ * ax_) : 2.5;
+        const double alpha = decel / wheel_radius_;
+        const double omega_abs = std::max(0.0, std::abs(wheel_omega_) - alpha * dt);
+        const double v_abs = omega_abs * wheel_radius_;
+        wheel_omega_ = dir_ * omega_abs;
+
+        if (dir_ == 0 || v_abs <= kStopSpeedMps) {
+            wheel_omega_ = 0.0;
+            brake_ = 1.0;
+            releasing_ = false;
+            state_str = "HOLD";
         } else {
-            const double decel = -dir_ * ax_;
-            const double speed = std::max(0.0, std::abs(v_est_) - (imu_ok ? std::max(0.0, decel) : 2.5) * dt);
-            v_est_ = dir_ * speed;
+            const double steer = cmd_ok ? std::clamp(last_cmd_.angular.z, -1.0, 1.0) : 0.0;
+            const double wz_exp = dir_ * (v_abs / kWheelbaseM) * std::tan(steer * 0.38);
+            const bool yaw_slip = imu_ok && std::abs(wz_ - wz_exp) > yaw_limit_;
+            const double alpha_min = 2.5 / wheel_radius_;
 
-            const double phase_s = (t - t_phase_).seconds();
-            const bool yaw_slip = imu_ok && std::abs(wz_ - dir_ * steer * 1.5 * speed) > yaw_limit_;
-
-            if (speed <= kStopSpeed || (t - t_brake_).seconds() >= kMaxBrakeTimeS) {
-                state_ = State::HOLD;
-                v_est_ = 0.0;
-                sendBrake(1.0);
-            } else if (state_ == State::BRAKE) {
-                if (imu_ok && phase_s >= kMinPulseS) peak_decel_ = std::max(peak_decel_, decel);
-                const bool decel_drop = imu_ok && phase_s >= kMinPulseS &&
-                                        peak_decel_ >= 1.5 && decel < drop_ratio_ * peak_decel_;
-
-                if ((phase_s >= kMinPulseS && (yaw_slip || decel_drop)) || phase_s >= kMaxPulseS) {
-                    rev_ = (yaw_slip || decel_drop) ? std::max(kRevMin, rev_ - 0.10)
-                                                    : std::min(kRevMax, rev_ + 0.04);
-                    yaw_slip_release_ = yaw_slip;
-                    state_ = State::RELEASE;
-                    t_phase_ = t;
-                    peak_decel_ = 0.0;
-                    sendBrake(yaw_slip_release_ ? 0.0 : 0.30);
-                } else if (speed > kRevMinSpeed) {
-                    sendCmd(-dir_ * rev_ * max_speed_, steer);
-                } else {
-                    sendBrake(1.0);
+            if (releasing_) {
+                if (yaw_slip) brake_ = kCoastSentinel;
+                if ((t - t_release_).seconds() >= kReleaseS && !yaw_slip) {
+                    releasing_ = false;
+                    peak_alpha_ = 0.0;
+                    brake_ = std::max(std::clamp(0.75 * radius_scale, 0.45, 0.90), brake_);
                 }
+                state_str = "RELEASE";
             } else {
-                if (yaw_slip) yaw_slip_release_ = true;
-                sendBrake(yaw_slip_release_ ? 0.0 : 0.30);
-                if (phase_s >= kReleaseS && (!yaw_slip || phase_s >= 3.0 * kReleaseS)) {
-                    state_ = State::BRAKE;
-                    t_phase_ = t;
-                    peak_decel_ = 0.0;
-                    yaw_slip_release_ = false;
+                // Peak langsam abklingen lassen, damit abfallende Back-EMF kein falsches Blockieren ausloest
+                if (imu_ok) peak_alpha_ = std::max(peak_alpha_ * std::max(0.0, 1.0 - 2.5 * dt), alpha);
+                const bool lock_slip = imu_ok && peak_alpha_ >= alpha_min && alpha < kDropRatio * peak_alpha_;
+
+                if (yaw_slip || lock_slip) {
+                    releasing_ = true;
+                    t_release_ = t;
+                    peak_alpha_ = 0.0;
+                    brake_ = yaw_slip ? kCoastSentinel : std::max(0.55, brake_ * 0.65);
+                    state_str = "RELEASE";
+                } else {
+                    const double err = (kTargetDecelMps2 - decel) / kTargetDecelMps2;
+                    brake_ = std::clamp(brake_ + (2.5 + 1.5 * std::max(0.0, err)) * radius_scale * dt, 0.0, 1.0);
+                    state_str = "BRAKE";
                 }
             }
         }
+        sendBrake(brake_);
     }
 
     std_msgs::msg::String s;
-    s.data = toStr(state_);
+    s.data = state_str;
     pub_state_->publish(s);
-}
-
-void AbsNode::sendCmd(double lin_x, double ang_z)
-{
-    geometry_msgs::msg::Twist m;
-    m.linear.x  = lin_x;
-    m.angular.z = ang_z;
-    pub_cmd_->publish(m);
 }
 
 void AbsNode::sendBrake(double strength)

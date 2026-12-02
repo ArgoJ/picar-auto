@@ -13,9 +13,6 @@ find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
-find_package(tf2 REQUIRED)
-find_package(tf2_ros REQUIRED)
-find_package(tf2_geometry_msgs REQUIRED)
 
 add_executable(abs_node src/abs_node.cpp)
 target_include_directories(abs_node PUBLIC
@@ -27,9 +24,6 @@ target_link_libraries(abs_node
     geometry_msgs::geometry_msgs
     sensor_msgs::sensor_msgs
     std_msgs::std_msgs
-    tf2::tf2
-    tf2_ros::tf2_ros
-    tf2_geometry_msgs::tf2_geometry_msgs
 )
 
 install(TARGETS abs_node

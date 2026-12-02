@@ -22,7 +22,6 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
     motor2_in2_       = get_parameter("motor2_in2").as_int();
     invert_motor1_    = get_parameter("invert_motor1").as_bool();
     invert_motor2_    = get_parameter("invert_motor2").as_bool();
-    subscribe_cmd_vel_ = get_parameter("subscribe_cmd_vel").as_bool();
 
     max_linear_speed_ = get_parameter("max_linear_speed").as_double();
     cmd_vel_timeout_  = get_parameter("cmd_vel_timeout").as_double();
@@ -33,13 +32,11 @@ MotorNode::MotorNode(const rclcpp::NodeOptions &options)
 
     initHardware();
 
-    // Fahrbefehle (Twist): cmd_vel optional deaktivierbar wenn picar_abs vorgeschaltet ist
-    if (subscribe_cmd_vel_) {
-        sub_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
-            "cmd_vel", 10,
-            std::bind(&MotorNode::cmdVelCallback, this, std::placeholders::_1)
-        );
-    }
+    // Fahrbefehle (Twist): direkt auf /cmd_vel sowie /picar/motor/cmd_vel
+    sub_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
+        "cmd_vel", 10,
+        std::bind(&MotorNode::cmdVelCallback, this, std::placeholders::_1)
+    );
 
     sub_picar_cmd_vel_ = create_subscription<geometry_msgs::msg::Twist>(
         "picar/motor/cmd_vel", 10,
@@ -92,7 +89,6 @@ void MotorNode::declareParameters()
     declare_parameter<int>("motor2_in2", 13);
     declare_parameter<bool>("invert_motor1", false);
     declare_parameter<bool>("invert_motor2", false);
-    declare_parameter<bool>("subscribe_cmd_vel", true);
 
     declare_parameter<double>("max_linear_speed", 1.0);
     declare_parameter<double>("cmd_vel_timeout", 0.5);
@@ -115,33 +111,45 @@ void MotorNode::initHardware()
 
 void MotorNode::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
-    last_cmd_vel_time_ = now();
-
     if (emergency_stopped_) {
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
                              "Notstopp aktiv! Sende picar/motor/stop: false zum Zuruecksetzen.");
         return;
     }
 
-    braking_ = false;
+    // Aktive Bremse hat strengen Vorrang vor /cmd_vel (verhindert Race-Conditions / Bluetooth-Nachlauf)
+    if (braking_) {
+        if ((now() - last_brake_time_).seconds() < 0.25) {
+            return;
+        }
+        braking_ = false;
+        current_brake_ = 0.0;
+    }
+
+    last_cmd_vel_time_ = now();
     double throttle = std::clamp(msg->linear.x / max_linear_speed_, -1.0, 1.0);
     applyDrive(throttle);
 }
 
 void MotorNode::brakeCallback(const std_msgs::msg::Float32::SharedPtr msg)
 {
-    last_cmd_vel_time_ = now();
+    const auto t = now();
+    last_cmd_vel_time_ = t;
 
     if (emergency_stopped_) {
         return;
     }
 
     const double strength = std::clamp(static_cast<double>(msg->data), 0.0, 1.0);
-    if (strength <= 0.01) {
+    if (strength <= 0.001) {
+        // Explizite Bremsfreigabe -> /cmd_vel wieder aktiv
         braking_ = false;
+        current_brake_ = 0.0;
         applyDrive(0.0);
     } else {
-        applyBrake(strength);
+        // (0.001..0.05] = ABS-Freilauf (Coast), haelt aber braking_=true gegen /cmd_vel
+        last_brake_time_ = t;
+        applyBrake(strength <= 0.05 ? 0.0 : strength);
     }
 }
 
@@ -152,6 +160,7 @@ void MotorNode::applyDrive(double throttle)
     }
 
     braking_ = false;
+    current_brake_ = 0.0;
     current_throttle_ = throttle;
 
     double t1 = current_throttle_ * (invert_motor1_ ? -1.0 : 1.0);
@@ -173,11 +182,15 @@ void MotorNode::applyBrake(double strength)
         return;
     }
 
+    const bool changed = !braking_ || std::abs(strength - current_brake_) >= 0.005;
     braking_ = true;
     current_throttle_ = 0.0;
+    current_brake_ = strength;
 
-    pca_->setMotorBrake(motor1_in1_, motor1_in2_, strength);
-    pca_->setMotorBrake(motor2_in1_, motor2_in2_, strength);
+    if (changed) {
+        pca_->setMotorBrake(motor1_in1_, motor1_in2_, strength);
+        pca_->setMotorBrake(motor2_in1_, motor2_in2_, strength);
+    }
 
     if (pub_status_) {
         geometry_msgs::msg::Twist status_msg;
@@ -189,6 +202,7 @@ void MotorNode::applyBrake(double strength)
 void MotorNode::emergencyStop()
 {
     braking_ = false;
+    current_brake_ = 0.0;
     current_throttle_ = 0.0;
 
     if (pca_) {

@@ -1,8 +1,6 @@
 abs_node:
     ros__parameters:
-        brake_button: 1            # Joystick Taste B (0=A, 1=B, 2=X, 3=Y, 4=LB, 5=RB)
-        max_speed: 1.0             # [m/s] passend zu motor_node
-        reverse_throttle: 0.45     # Start-Gegenstromstaerke (wird zwischen 0.20..0.65 adaptiert)
-        yaw_limit: 1.2             # [rad/s] Ausbrech-Schwelle -> sofort loesen
-        decel_drop_ratio: 0.65     # Verzoegerungsabfall < 65% Peak -> Schlupf erkannt
-        base_frame: "base_link"
+        brake_button: 1       # Joystick Taste B (0=A, 1=B, 2=X, 3=Y, 4=LB, 5=RB)
+        wheel_radius: 0.040   # [m] Radradius passend zu picar.urdf
+        max_speed: 1.0        # [m/s] passend zu motor_node
+        yaw_limit: 1.8        # [rad/s] Ausbrech-Schwelle -> Bremse kurz loesen

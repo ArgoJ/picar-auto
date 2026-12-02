@@ -37,6 +37,7 @@ public:
 private:
     int readRegister(uint8_t reg);
     bool writeRegister(uint8_t reg, uint8_t val);
+    bool writeBlock(uint8_t reg, const uint8_t *data, uint8_t len);
 
     int file_{-1};
     int bus_number_{1};

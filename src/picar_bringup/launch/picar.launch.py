@@ -118,8 +118,8 @@ def generate_launch_description():
             'launch_camera_tf': PythonExpression([
                 "'false' if '", LaunchConfiguration('launch_description'), "'.lower() == 'true' else 'true'"
             ]),
-            'motor_subscribe_cmd_vel': PythonExpression([
-                "'false' if '", LaunchConfiguration('launch_abs'), "'.lower() == 'true' else 'true'"
+            'teleop_cmd_vel_topic': PythonExpression([
+                "'/cmd_vel_raw' if '", LaunchConfiguration('launch_abs'), "'.lower() == 'true' else '/cmd_vel'"
             ]),
         }.items(),
         condition=IfCondition(LaunchConfiguration('launch_drivers')),
