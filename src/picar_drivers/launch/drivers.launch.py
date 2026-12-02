@@ -24,6 +24,12 @@ def generate_launch_description():
         description='Startet die Pi-Kamera (camera_ros)'
     )
 
+    launch_arm_camera_arg = DeclareLaunchArgument(
+        'launch_arm_camera',
+        default_value='true',
+        description='Startet die 2. USB-Kamera am Roboterarm (camera_ros / arm_camera)'
+    )
+
     launch_camera_tf_arg = DeclareLaunchArgument(
         'launch_camera_tf',
         default_value='true',
@@ -125,6 +131,16 @@ def generate_launch_description():
             additional_env={'LD_LIBRARY_PATH': camera_ld_path},
             condition=IfCondition(LaunchConfiguration('launch_camera'))
         ),
+        Node(
+            package='camera_ros',
+            executable='camera_node',
+            name='arm_camera',
+            output='screen',
+            parameters=[config_file],
+            remappings=[('set_camera_info', 'arm_camera/set_camera_info')],
+            additional_env={'LD_LIBRARY_PATH': camera_ld_path},
+            condition=IfCondition(LaunchConfiguration('launch_arm_camera'))
+        ),
         # Kamera-TF2: 90°-Hochkant-Montage (roll=+pi/2) -> REP-103 Optical Frame
         # TODO: x, y, z [m] & ggf. pitch [rad] relativ zu base_link am PiCar ausmessen
         Node(
@@ -175,6 +191,7 @@ def generate_launch_description():
     return LaunchDescription([
         config_arg,
         launch_camera_arg,
+        launch_arm_camera_arg,
         launch_camera_tf_arg,
         teleop_cmd_vel_topic_arg,
     ] + nodes)

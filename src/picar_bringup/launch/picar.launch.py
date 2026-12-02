@@ -79,6 +79,12 @@ def generate_launch_description():
         description='Startet die Pi-Kamera (camera_ros) innerhalb von picar_drivers'
     )
 
+    launch_arm_camera_arg = DeclareLaunchArgument(
+        'launch_arm_camera',
+        default_value='true',
+        description='Startet die 2. USB-Kamera am Roboterarm (arm_camera) innerhalb von picar_drivers'
+    )
+
     launch_arm_arg = DeclareLaunchArgument(
         'launch_arm',
         default_value='true',
@@ -129,6 +135,7 @@ def generate_launch_description():
         launch_arguments={
             'config_file': LaunchConfiguration('config_file'),
             'launch_camera': LaunchConfiguration('launch_camera'),
+            'launch_arm_camera': LaunchConfiguration('launch_arm_camera'),
             'launch_camera_tf': PythonExpression([
                 "'false' if '", LaunchConfiguration('launch_description'), "'.lower() == 'true' else 'true'"
             ]),
@@ -217,6 +224,7 @@ def generate_launch_description():
         log_level_arg,
         launch_drivers_arg,
         launch_camera_arg,
+        launch_arm_camera_arg,
         launch_arm_arg,
         launch_kalibration_arg,
         launch_foxglove_arg,

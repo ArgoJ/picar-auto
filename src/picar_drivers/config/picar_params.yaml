@@ -137,13 +137,22 @@ battery_node:
 
 camera:
     ros__parameters:
-        camera: 0
+        camera: "/base/axi/pcie@1000120000/rp1/i2c@88000/imx708@1a"
         role: "video"
         width: 768
         height: 432
         format: "BGR888"
         frame_id: "camera_optical_frame"
         AfMode: 2
+
+arm_camera:
+    ros__parameters:
+        camera: "/base/axi/pcie@1000120000/rp1/usb@200000-2:1.0-32e6:9221"
+        role: "video"
+        width: 640
+        height: 480
+        format: "MJPEG"
+        frame_id: "arm_camera_optical_frame"
 
 joy_node:
     ros__parameters:
