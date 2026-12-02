@@ -12,6 +12,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_xml.launch_description_sources import XMLLaunchDescriptionSource
 
 
@@ -127,6 +128,18 @@ def generate_launch_description():
         description='Startet picar_ws2812 (Lichtmodi Normal/Atmen/Polizei + ABS-Bremslicht)'
     )
 
+    launch_app_bridge_arg = DeclareLaunchArgument(
+        'launch_app_bridge',
+        default_value='true',
+        description='Startet picar_app_bridge (HTTP MJPEG + WebSocket fuer die Flutter-Handy-App)'
+    )
+
+    app_bridge_port_arg = DeclareLaunchArgument(
+        'app_bridge_port',
+        default_value='8080',
+        description='HTTP/WebSocket-Port fuer picar_app_bridge'
+    )
+
     # 1. Alle PiCar Hardware-Treiber & Controller (inkl. motor_node, servo_node & camera_ros)
     drivers_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -216,6 +229,21 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('launch_ws2812')),
     )
 
+    # 8. Mobile App Bridge (HTTP MJPEG Streams + WebSocket Steuerung/Telemetrie)
+    app_bridge_node = Node(
+        package='picar_app_bridge',
+        executable='app_bridge_node',
+        name='app_bridge_node',
+        output='screen',
+        parameters=[{
+            'port': ParameterValue(LaunchConfiguration('app_bridge_port'), value_type=int),
+            'cmd_vel_topic': PythonExpression([
+                "'/cmd_vel_raw' if '", LaunchConfiguration('launch_abs'), "'.lower() == 'true' else '/cmd_vel'"
+            ]),
+        }],
+        condition=IfCondition(LaunchConfiguration('launch_app_bridge')),
+    )
+
     return LaunchDescription([
         config_arg,
         abs_config_arg,
@@ -232,6 +260,8 @@ def generate_launch_description():
         launch_description_arg,
         launch_abs_arg,
         launch_ws2812_arg,
+        launch_app_bridge_arg,
+        app_bridge_port_arg,
         drivers_launch,
         arm_launch,
         kalibration_node,
@@ -239,4 +269,5 @@ def generate_launch_description():
         description_launch,
         abs_launch,
         ws2812_launch,
+        app_bridge_node,
     ])
