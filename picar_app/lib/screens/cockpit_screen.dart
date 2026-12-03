@@ -24,7 +24,7 @@ class _CockpitScreenState extends State<CockpitScreen> {
   late final PicarClient _client;
   StreamSubscription<ActionFeedback>? _feedbackSub;
 
-  String _host = '192.168.10.33';
+  String _host = '192.168.178.94';
   int _port = 8080;
   String _activeCam = 'front'; // 'front' | 'arm'
   bool _showPip = false;
@@ -122,7 +122,7 @@ class _CockpitScreenState extends State<CockpitScreen> {
               controller: hostCtrl,
               decoration: const InputDecoration(
                 labelText: 'Raspberry Pi IP oder Hostname',
-                hintText: '192.168.10.33 oder pi-ros.local',
+                hintText: '192.168.178.94 oder pi-ros.local',
               ),
               keyboardType: TextInputType.url,
             ),

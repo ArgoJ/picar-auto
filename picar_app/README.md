@@ -16,15 +16,16 @@ Mobile Cockpit-App (Android & iOS) zur Live-Kameraansicht (Front- & Armkamera) u
 ```bash
 ros2 launch picar_bringup picar.launch.py
 ```
-*(Standard-IP dieses Pi: `192.168.10.33:8080` bzw. `pi-ros.local:8080` – in der App oben links jederzeit anpassbar.)*
+*(Standard-IP dieses Pi: `192.168.178.94:8080` bzw. `pi-ros.local:8080` – in der App oben links jederzeit anpassbar.)*
 
 ## 2. Flutter-App auf PC / Mac bauen und aufs Handy installieren
 Auf einem Rechner mit installiertem Flutter SDK den Ordner `picar_app/` öffnen:
 
 ```bash
 cd picar_app
-flutter create . --platforms=android,ios
+flutter create . --platforms=android,ios,web
 flutter pub get
+dart run flutter_launcher_icons
 ```
 
 ### Wichtige Netzwerk-Freigabe fürs lokale WLAN (HTTP/WS ohne HTTPS)
