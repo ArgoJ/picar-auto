@@ -190,14 +190,20 @@ class _MjpegViewState extends State<MjpegView> {
       );
     }
 
-    return RotatedBox(
-      quarterTurns: widget.quarterTurns % 4,
-      child: Image.memory(
-        _frame!,
-        fit: widget.fit,
-        gaplessPlayback: true,
-        width: double.infinity,
-        height: double.infinity,
+    final turns = ((widget.quarterTurns % 4) + 4) % 4;
+    return Container(
+      color: const Color(0xFF0E131B),
+      width: double.infinity,
+      height: double.infinity,
+      child: RotatedBox(
+        quarterTurns: turns,
+        child: Image.memory(
+          _frame!,
+          fit: turns.isOdd ? BoxFit.contain : widget.fit,
+          gaplessPlayback: true,
+          width: double.infinity,
+          height: double.infinity,
+        ),
       ),
     );
   }

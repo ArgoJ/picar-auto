@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +20,6 @@ class _CockpitScreenState extends State<CockpitScreen> {
   static const _kArmRotKey = 'picar_arm_rot';
 
   late final PicarClient _client;
-  StreamSubscription<ActionFeedback>? _feedbackSub;
 
   String _host = '192.168.178.94';
   int _port = 8080;
@@ -31,7 +28,6 @@ class _CockpitScreenState extends State<CockpitScreen> {
   int _frontRot = 1; // Frontkamera ist 90 Grad hochkant montiert (per Button anpassbar)
   int _armRot = 0;
 
-  bool _armMode = false;
   double _speedScale = 0.75;
   bool _braking = false;
   double _armR = 0.0;
@@ -42,19 +38,6 @@ class _CockpitScreenState extends State<CockpitScreen> {
   void initState() {
     super.initState();
     _client = PicarClient(host: _host, port: _port);
-    _feedbackSub = _client.feedback.listen((fb) {
-      if (!mounted || fb.message.isEmpty) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(fb.message),
-            duration: const Duration(milliseconds: 1300),
-            behavior: SnackBarBehavior.floating,
-            backgroundColor: fb.ok ? const Color(0xFF1A2535) : Colors.red.shade900,
-          ),
-        );
-    });
     _loadPrefs();
   }
 
@@ -81,16 +64,18 @@ class _CockpitScreenState extends State<CockpitScreen> {
     _client.updateEndpoint(host, port);
   }
 
-  Future<void> _rotateActiveCamera() async {
-    final prefs = await SharedPreferences.getInstance();
+  void _rotateActiveCamera() {
+    final isFront = _activeCam == 'front';
+    final nextRot = ((isFront ? _frontRot : _armRot) + 1) % 4;
     setState(() {
-      if (_activeCam == 'front') {
-        _frontRot = (_frontRot + 1) % 4;
-        prefs.setInt(_kFrontRotKey, _frontRot);
+      if (isFront) {
+        _frontRot = nextRot;
       } else {
-        _armRot = (_armRot + 1) % 4;
-        prefs.setInt(_kArmRotKey, _armRot);
+        _armRot = nextRot;
       }
+    });
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setInt(isFront ? _kFrontRotKey : _kArmRotKey, nextRot);
     });
   }
 
@@ -160,7 +145,6 @@ class _CockpitScreenState extends State<CockpitScreen> {
 
   @override
   void dispose() {
-    _feedbackSub?.cancel();
     _client.dispose();
     super.dispose();
   }
@@ -169,9 +153,9 @@ class _CockpitScreenState extends State<CockpitScreen> {
   Widget build(BuildContext context) {
     final secondaryCam = _activeCam == 'front' ? 'arm' : 'front';
     final media = MediaQuery.of(context);
-    final joySize = (media.size.width < 520)
-        ? 124.0
-        : (media.size.shortestSide < 420 ? 148.0 : 172.0);
+    final joySize = (media.size.width < 600)
+        ? 122.0
+        : (media.size.shortestSide >= 500 && media.size.width >= 900 ? 168.0 : 148.0);
 
     return Scaffold(
       body: Stack(
@@ -383,7 +367,7 @@ class _CockpitScreenState extends State<CockpitScreen> {
                   ),
                   const SizedBox(width: 6),
 
-                  // PiP Toggle + 90-Grad-Drehung
+                  // PiP Toggle + 90-Grad-Drehung (0° / 90° / 180° / 270°)
                   _HudIconBtn(
                     icon: Icons.picture_in_picture_alt_rounded,
                     active: _showPip,
@@ -391,10 +375,19 @@ class _CockpitScreenState extends State<CockpitScreen> {
                     onTap: () => setState(() => _showPip = !_showPip),
                   ),
                   const SizedBox(width: 6),
-                  _HudIconBtn(
-                    icon: Icons.rotate_90_degrees_cw_rounded,
-                    tooltip: 'Kamera 90° drehen',
+                  _HudPill(
                     onTap: _rotateActiveCamera,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.rotate_90_degrees_cw_rounded, size: 15),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${((_activeCam == 'front' ? _frontRot : _armRot) % 4) * 90}°',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(width: 6),
 
@@ -461,7 +454,22 @@ class _CockpitScreenState extends State<CockpitScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        // LINKS: Fahr-Joystick + Speed-Limit
+        // LINKS: Dauerhaft alles zum Fahren (Stick, Tempo, Hupe, ABS-Bremse)
+        _buildDriveLeftPanel(joySize),
+
+        const Spacer(),
+
+        // RECHTS: Dauerhaft nur die Arm-Steuerung (Home, Greifer, Hoch/Runter, Arm-Stick)
+        _buildArmRightPanel(joySize),
+      ],
+    );
+  }
+
+  Widget _buildDriveLeftPanel(double joySize) {
+    final brakeSize = joySize * 0.68;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
         Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,131 +492,77 @@ class _CockpitScreenState extends State<CockpitScreen> {
             ),
           ],
         ),
-
-        const Spacer(),
-
-        // RECHTS: Umschalter Fahren (ABS-Bremse) <-> Arm-Steuerung
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            // Modus-Switch Fahren / Arm
-            Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0E141F).withAlpha(190),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white24),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ModeTab(
-                    label: 'Fahren',
-                    selected: !_armMode,
-                    onTap: () => setState(() => _armMode = false),
-                  ),
-                  _ModeTab(
-                    label: 'Arm',
-                    selected: _armMode,
-                    onTap: () => setState(() => _armMode = true),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            if (!_armMode)
-              _buildDriveRightPanel(joySize)
-            else
-              _buildArmRightPanel(joySize),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDriveRightPanel(double joySize) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        // Schnell-Buttons neben der Bremse
+        const SizedBox(width: 10),
         Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _CircleActionBtn(
-              icon: Icons.precision_manufacturing_rounded,
-              label: 'Greifer',
-              onTap: () => _client.triggerAction('gripper_toggle'),
-            ),
-            const SizedBox(height: 10),
             _CircleActionBtn(
               icon: Icons.notifications_active_rounded,
               label: 'Hupe',
+              size: 50,
               onTap: () => _client.triggerAction('buzzer_beep'),
             ),
-          ],
-        ),
-        const SizedBox(width: 14),
-
-        // Grosser ABS-Brems-Haltebutton (reagiert direkt auf PointerDown/Up)
-        Listener(
-          onPointerDown: (_) {
-            HapticFeedback.mediumImpact();
-            setState(() => _braking = true);
-            _client.setBrake(true);
-          },
-          onPointerUp: (_) {
-            setState(() => _braking = false);
-            _client.setBrake(false);
-          },
-          onPointerCancel: (_) {
-            setState(() => _braking = false);
-            _client.setBrake(false);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 90),
-            width: joySize * 0.82,
-            height: joySize * 0.82,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _braking
-                  ? Colors.redAccent
-                  : Colors.red.shade900.withAlpha(200),
-              border: Border.all(
-                color: _braking ? Colors.white : Colors.redAccent,
-                width: _braking ? 3.5 : 2,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.redAccent.withAlpha(_braking ? 190 : 80),
-                  blurRadius: _braking ? 24 : 10,
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.pan_tool_rounded,
-                  size: 32,
-                  color: _braking ? Colors.black : Colors.white,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'ABS\nBREMSE',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                    color: _braking ? Colors.black : Colors.white,
+            const SizedBox(height: 10),
+            // ABS-Brems-Haltebutton (reagiert direkt auf PointerDown/Up)
+            Listener(
+              onPointerDown: (_) {
+                HapticFeedback.mediumImpact();
+                setState(() => _braking = true);
+                _client.setBrake(true);
+              },
+              onPointerUp: (_) {
+                setState(() => _braking = false);
+                _client.setBrake(false);
+              },
+              onPointerCancel: (_) {
+                setState(() => _braking = false);
+                _client.setBrake(false);
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 90),
+                width: brakeSize,
+                height: brakeSize,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _braking
+                      ? Colors.redAccent
+                      : Colors.red.shade900.withAlpha(200),
+                  border: Border.all(
+                    color: _braking ? Colors.white : Colors.redAccent,
+                    width: _braking ? 3.5 : 2,
                   ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.redAccent.withAlpha(_braking ? 190 : 80),
+                      blurRadius: _braking ? 24 : 10,
+                    ),
+                  ],
                 ),
-              ],
+                alignment: Alignment.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.pan_tool_rounded,
+                      size: 26,
+                      color: _braking ? Colors.black : Colors.white,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'ABS\nBREMSE',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: _braking ? Colors.black : Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ],
     );
@@ -628,20 +582,23 @@ class _CockpitScreenState extends State<CockpitScreen> {
                 _CircleActionBtn(
                   icon: Icons.home_rounded,
                   label: 'Home',
+                  size: 50,
                   onTap: () => _client.triggerAction('arm_home'),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 _CircleActionBtn(
                   icon: Icons.precision_manufacturing_rounded,
                   label: 'Greifer',
+                  size: 50,
                   onTap: () => _client.triggerAction('gripper_toggle'),
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             _HoldButton(
               icon: Icons.arrow_upward_rounded,
               label: 'Hoch',
+              width: 106,
               onHoldChanged: (held) {
                 _armZ = held ? 1.0 : 0.0;
                 _client.setArm(_armR, _armPhi, _armZ);
@@ -651,6 +608,7 @@ class _CockpitScreenState extends State<CockpitScreen> {
             _HoldButton(
               icon: Icons.arrow_downward_rounded,
               label: 'Runter',
+              width: 106,
               onHoldChanged: (held) {
                 _armZ = held ? -1.0 : 0.0;
                 _client.setArm(_armR, _armPhi, _armZ);
@@ -658,7 +616,7 @@ class _CockpitScreenState extends State<CockpitScreen> {
             ),
           ],
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 10),
 
         // 2D Arm-Stick (r = ausfahren/einziehen, phi = Basis-Rotation)
         VirtualJoystick(
@@ -756,49 +714,17 @@ class _HudIconBtn extends StatelessWidget {
   }
 }
 
-class _ModeTab extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ModeTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF00C2FF) : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? Colors.black : Colors.white70,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _CircleActionBtn extends StatelessWidget {
   final IconData icon;
   final String label;
+  final double size;
   final VoidCallback onTap;
 
   const _CircleActionBtn({
     required this.icon,
     required this.label,
     required this.onTap,
+    this.size = 56,
   });
 
   @override
@@ -809,8 +735,8 @@ class _CircleActionBtn extends StatelessWidget {
         onTap();
       },
       child: Container(
-        width: 56,
-        height: 56,
+        width: size,
+        height: size,
         decoration: BoxDecoration(
           color: const Color(0xFF0E141F).withAlpha(195),
           shape: BoxShape.circle,
@@ -819,7 +745,7 @@ class _CircleActionBtn extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 20, color: Colors.white),
+            Icon(icon, size: 19, color: Colors.white),
             const SizedBox(height: 2),
             Text(label, style: const TextStyle(fontSize: 9, color: Colors.white70)),
           ],
@@ -832,12 +758,14 @@ class _CircleActionBtn extends StatelessWidget {
 class _HoldButton extends StatefulWidget {
   final IconData icon;
   final String label;
+  final double width;
   final ValueChanged<bool> onHoldChanged;
 
   const _HoldButton({
     required this.icon,
     required this.label,
     required this.onHoldChanged,
+    this.width = 96,
   });
 
   @override
@@ -863,7 +791,7 @@ class _HoldButtonState extends State<_HoldButton> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: Container(
-        width: 96,
+        width: widget.width,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
           color: _held
