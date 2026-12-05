@@ -1,0 +1,48 @@
+depth_node:
+    ros__parameters:
+        # Pfade zum exportierten NCNN-Modell (aus WSL kopiert)
+        model_param_path: "/home/pirob/yolo_depth/model.ncnn.param"
+        model_bin_path: "/home/pirob/yolo_depth/model.ncnn.bin"
+        input_blob: "in0"
+        output_blob: "out0"
+
+        # ROS-2-Topics (nach Schachbrett-Kalibrierung auf /camera/image_rect umstellen)
+        image_topic: "/camera/image_raw"
+        depth_topic: "/camera/depth/image_rect_raw"
+        color_debug_topic: "/camera/depth/image_color"
+
+        # Modell-Eingangsgroesse (muss zum Export-imgsz [H, W] = [224, 384] passen)
+        input_width: 384
+        input_height: 224
+
+        # Pi-5-CPU-Tuning: 3 Threads lassen 1 Kern frei fuer camera_ros, IMU (100 Hz), ABS & Arm-MPC
+        num_threads: 3
+        use_fp16: true
+        use_int8: false
+
+        # Vorverarbeitung (Standard Ultralytics: RGB in [0, 1])
+        mean_vals: [0.0, 0.0, 0.0]
+        norm_vals: [0.00392156862745098, 0.00392156862745098, 0.00392156862745098]
+
+        # Output-Umrechnung:
+        #   "meters"        -> raw * depth_scale + depth_offset
+        #   "log_depth"     -> exp(raw) * depth_scale + depth_offset (falls Node negative Rohwerte meldet)
+        #   "inverse_depth" -> depth_scale / raw + depth_offset (z.B. fuer relative DA-V2 / MiDaS Modelle)
+        output_mode: "meters"
+        depth_scale: 1.0
+        depth_offset: 0.0
+
+        # Gueltiger Tiefenbereich [m] (fuer rtabmap_ros: 32FC1, ungueltig = 0.0 oder NaN)
+        min_depth_m: 0.05
+        max_depth_m: 10.0
+        use_nan_for_invalid: false
+
+        # true = skaliert Tiefe auf Kameraaufloesung (768x432), passend zu /camera/camera_info
+        match_input_resolution: true
+
+        # Falschfarben-Vorschau fuer Foxglove (wird nur berechnet, wenn jemand abonniert ist)
+        publish_color_debug: true
+        color_max_depth_m: 5.0
+
+        # Statistik-Log-Intervall [s] (0 = aus)
+        stats_period_s: 2.0
