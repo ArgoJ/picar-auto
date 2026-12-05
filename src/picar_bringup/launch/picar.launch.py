@@ -86,6 +86,12 @@ def generate_launch_description():
         description='Startet die 2. USB-Kamera am Roboterarm (arm_camera) innerhalb von picar_drivers'
     )
 
+    launch_imu_filter_arg = DeclareLaunchArgument(
+        'launch_imu_filter',
+        default_value='true',
+        description='Startet imu_filter_madgwick (picar/imu/data -> picar/imu/data_filtered)'
+    )
+
     launch_arm_arg = DeclareLaunchArgument(
         'launch_arm',
         default_value='true',
@@ -149,6 +155,7 @@ def generate_launch_description():
             'config_file': LaunchConfiguration('config_file'),
             'launch_camera': LaunchConfiguration('launch_camera'),
             'launch_arm_camera': LaunchConfiguration('launch_arm_camera'),
+            'launch_imu_filter': LaunchConfiguration('launch_imu_filter'),
             'launch_camera_tf': PythonExpression([
                 "'false' if '", LaunchConfiguration('launch_description'), "'.lower() == 'true' else 'true'"
             ]),
@@ -253,6 +260,7 @@ def generate_launch_description():
         launch_drivers_arg,
         launch_camera_arg,
         launch_arm_camera_arg,
+        launch_imu_filter_arg,
         launch_arm_arg,
         launch_kalibration_arg,
         launch_foxglove_arg,

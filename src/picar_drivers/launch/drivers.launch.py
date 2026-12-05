@@ -36,6 +36,12 @@ def generate_launch_description():
         description='Startet statische Kamera-TF2-Transforms (deaktivieren, wenn URDF/robot_state_publisher aktiv ist)'
     )
 
+    launch_imu_filter_arg = DeclareLaunchArgument(
+        'launch_imu_filter',
+        default_value='true',
+        description='Startet imu_filter_madgwick (picar/imu/data -> picar/imu/data_filtered mit 3D-Orientierung)'
+    )
+
     teleop_cmd_vel_topic_arg = DeclareLaunchArgument(
         'teleop_cmd_vel_topic',
         default_value='/cmd_vel',
@@ -116,6 +122,18 @@ def generate_launch_description():
             parameters=[config_file]
         ),
         Node(
+            package='imu_filter_madgwick',
+            executable='imu_filter_madgwick_node',
+            name='imu_filter',
+            output='screen',
+            parameters=[config_file],
+            remappings=[
+                ('imu/data_raw', 'picar/imu/data'),
+                ('imu/data', 'picar/imu/data_filtered'),
+            ],
+            condition=IfCondition(LaunchConfiguration('launch_imu_filter'))
+        ),
+        Node(
             package='picar_drivers',
             executable='battery_node',
             name='battery_node',
@@ -141,7 +159,7 @@ def generate_launch_description():
             additional_env={'LD_LIBRARY_PATH': camera_ld_path},
             condition=IfCondition(LaunchConfiguration('launch_arm_camera'))
         ),
-        # Kamera-TF2: 90°-Hochkant-Montage (roll=+pi/2) -> REP-103 Optical Frame
+        # Kamera-TF2: Querformat (physisch 180° kopfueber, per camera_ros orientation=180 aufgerichtet -> roll=0) -> REP-103 Optical Frame
         # TODO: x, y, z [m] & ggf. pitch [rad] relativ zu base_link am PiCar ausmessen
         Node(
             package='tf2_ros',
@@ -150,7 +168,7 @@ def generate_launch_description():
             output='screen',
             arguments=[
                 '--x', '0.0', '--y', '0.0', '--z', '0.0',
-                '--roll', str(math.pi / 2), '--pitch', '0.0', '--yaw', '0.0',
+                '--roll', '0.0', '--pitch', '0.0', '--yaw', '0.0',
                 '--frame-id', 'base_link', '--child-frame-id', 'camera_link',
             ],
             condition=camera_tf_condition
@@ -193,6 +211,7 @@ def generate_launch_description():
         launch_camera_arg,
         launch_arm_camera_arg,
         launch_camera_tf_arg,
+        launch_imu_filter_arg,
         teleop_cmd_vel_topic_arg,
     ] + nodes)
 

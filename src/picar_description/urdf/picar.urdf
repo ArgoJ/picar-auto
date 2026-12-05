@@ -305,7 +305,7 @@
   </joint>
 
   <!-- ======================================================================= -->
-  <!-- SENSOREN: MPU6050 IMU & untere Kamera (90-Grad-Hochkant-Montage)        -->
+  <!-- SENSOREN: MPU6050 IMU & untere Kamera (Querformat, 180°-Flip in camera_ros) -->
   <!-- ======================================================================= -->
   <link name="imu_link">
     <visual>
@@ -345,11 +345,11 @@
     </inertial>
   </link>
 
-  <!-- Untere Frontkamera mit +90 Grad Roll (roll = +pi/2); 4.8 cm vor Vorderachs-Drehpunkt (0.075 + 0.048) -->
+  <!-- Untere Frontkamera im Querformat (physisch 180 Grad kopfueber, per camera_ros orientation=180 aufgerichtet -> roll=0); 4.8 cm vor Vorderachs-Drehpunkt (0.075 + 0.048) -->
   <joint name="camera_mount_joint" type="fixed">
     <parent link="chassis_link"/>
     <child link="camera_link"/>
-    <origin xyz="0.123 0.0 0.045" rpy="1.57079632679 0.0 0.0"/>
+    <origin xyz="0.123 0.0 0.045" rpy="0.0 0.0 0.0"/>
   </joint>
 
   <link name="camera_optical_frame"/>

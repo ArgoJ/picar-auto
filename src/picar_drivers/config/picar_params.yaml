@@ -114,12 +114,24 @@ mpu6050_node:
         bus_number: 1
         device_address: 0x68
         frame_id: "imu_link"
-        frequency: 50
+        frequency: 100            # 100 Hz (Nyquist 50 Hz -> passend zu dlpf_bandwidth=3; fuer 200 Hz I2C auf 400 kHz stellen)
         calibrate: true
-        calibration_samples: 50
-        gyro_range: 0
-        accel_range: 0
-        dlpf_bandwidth: 2
+        calibration_samples: 200  # ~0.8 s fuer saubereren Gyro-/Accel-Bias beim Start
+        gyro_range: 1             # +-500 deg/s (kein Clipping bei schnellen Kurven/Stoessen)
+        accel_range: 1            # +-4 g (kein Clipping bei Erschuetterungen/Bremsen)
+        dlpf_bandwidth: 3         # 44 Hz Tiefpass (vermeidet Vibrations-Aliasing bei 100 Hz)
+
+imu_filter:
+    ros__parameters:
+        stateless: false
+        use_mag: false            # MPU6050 hat kein Magnetometer (6-Achs-IMU)
+        publish_tf: false         # TF odom -> base_link kommt spaeter von vSLAM / EKF
+        world_frame: "enu"        # ROS REP-103 Standard
+        constant_dt: 0.0
+        gain: 0.1
+        zeta: 0.0
+        orientation_stddev: 0.05  # Nicht-Null-Kovarianz fuer rtabmap / robot_localization
+        publish_debug_topics: false
 
 battery_node:
     ros__parameters:
@@ -142,8 +154,10 @@ camera:
         width: 768
         height: 432
         format: "BGR888"
+        orientation: 180          # 180°-Montage (Querformat kopfueber) direkt im Sensor drehen
         frame_id: "camera_optical_frame"
-        AfMode: 2
+        AfMode: 0                 # Manueller Fokus (feste Intrinsics fuer Kalibrierung & vSLAM)
+        LensPosition: 1.0         # Dioptrien (1/m -> 1.0 = Fokus auf 1.0 m; z.B. 0.5 = 2.0 m)
 
 arm_camera:
     ros__parameters:
