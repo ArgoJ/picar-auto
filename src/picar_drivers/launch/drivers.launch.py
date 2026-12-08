@@ -42,6 +42,12 @@ def generate_launch_description():
         description='Startet imu_filter_madgwick (picar/imu/data -> picar/imu/data_filtered mit 3D-Orientierung)'
     )
 
+    launch_joy_arg = DeclareLaunchArgument(
+        'launch_joy',
+        default_value='true',
+        description='Startet joy_node und joy_teleop (bei App-Bridge-Betrieb deaktivieren)'
+    )
+
     teleop_cmd_vel_topic_arg = DeclareLaunchArgument(
         'teleop_cmd_vel_topic',
         default_value='/cmd_vel',
@@ -192,7 +198,8 @@ def generate_launch_description():
             executable='joy_node',
             name='joy_node',
             output='screen',
-            parameters=[config_file]
+            parameters=[config_file],
+            condition=IfCondition(LaunchConfiguration('launch_joy'))
         ),
 
         # Teleop Node
@@ -202,7 +209,8 @@ def generate_launch_description():
             name='joy_teleop',
             output='screen',
             parameters=[config_file],
-            remappings=[('/cmd_vel', teleop_cmd_vel_topic)]
+            remappings=[('/cmd_vel', teleop_cmd_vel_topic)],
+            condition=IfCondition(LaunchConfiguration('launch_joy'))
         ),
     ]
 
@@ -212,6 +220,7 @@ def generate_launch_description():
         launch_arm_camera_arg,
         launch_camera_tf_arg,
         launch_imu_filter_arg,
+        launch_joy_arg,
         teleop_cmd_vel_topic_arg,
     ] + nodes)
 

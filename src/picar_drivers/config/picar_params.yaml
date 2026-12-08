@@ -232,5 +232,11 @@ joy_teleop:
             service_name: /picar/led/toggle
             buttons: [2]               # BtnX (Taste 2; falls auf Controller Dreieck/Viereck vertauscht: 3)
 
+        horn:
+            type: service
+            interface_type: std_srvs/srv/Trigger
+            service_name: /picar/buzzer/horn
+            buttons: [3]               # Taste 3 (bei Controller mit Y=2 -> X): kurzer Hup-Impuls ohne Deadman
+
         # Hinweis: BtnB (Taste 1) ist direkt in picar_abs (abs_node) belegt,
         # Options/Start (Taste 9) direkt entprellt in picar_ws2812 (ws2812_mode_node).

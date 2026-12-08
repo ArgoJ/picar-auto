@@ -106,7 +106,7 @@ def generate_launch_description():
 
     launch_foxglove_arg = DeclareLaunchArgument(
         'launch_foxglove',
-        default_value='true',
+        default_value='false',
         description='Startet foxglove_bridge fuer Foxglove Studio'
     )
 
@@ -137,7 +137,7 @@ def generate_launch_description():
     launch_app_bridge_arg = DeclareLaunchArgument(
         'launch_app_bridge',
         default_value='true',
-        description='Startet picar_app_bridge (HTTP MJPEG + WebSocket fuer die Flutter-Handy-App)'
+        description='Startet picar_app_bridge statt joy_node/joy_teleop (exklusiv)'
     )
 
     app_bridge_port_arg = DeclareLaunchArgument(
@@ -156,6 +156,9 @@ def generate_launch_description():
             'launch_camera': LaunchConfiguration('launch_camera'),
             'launch_arm_camera': LaunchConfiguration('launch_arm_camera'),
             'launch_imu_filter': LaunchConfiguration('launch_imu_filter'),
+            'launch_joy': PythonExpression([
+                "'false' if '", LaunchConfiguration('launch_app_bridge'), "'.lower() == 'true' else 'true'"
+            ]),
             'launch_camera_tf': PythonExpression([
                 "'false' if '", LaunchConfiguration('launch_description'), "'.lower() == 'true' else 'true'"
             ]),
@@ -236,7 +239,7 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('launch_ws2812')),
     )
 
-    # 8. Mobile App Bridge (HTTP MJPEG Streams + WebSocket Steuerung/Telemetrie)
+    # 8. Mobile App Bridge (HTTP MJPEG Streams + WebSocket Steuerung/Telemetrie) - exklusiv zu joy/teleop
     app_bridge_node = Node(
         package='picar_app_bridge',
         executable='app_bridge_node',

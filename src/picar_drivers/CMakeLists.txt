@@ -43,6 +43,7 @@ target_include_directories(buzzer_node PUBLIC
 )
 target_link_libraries(buzzer_node
     ${COMMON_DEPENDENCIES}
+    std_srvs::std_srvs
     lgpio
 )
 
